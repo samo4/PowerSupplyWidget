@@ -1,0 +1,46 @@
+name: Release
+
+# Push a tag like v0.1.0 to build a self-contained single-file exe and publish a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Test
+        run: dotnet test PowerSupplyWidget.slnx -c Release
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          dotnet publish src/PowerSupplyWidget.App/PowerSupplyWidget.App.csproj `
+            -c Release -r win-x64 --self-contained `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -p:Version=$version `
+            -o publish
+          Compress-Archive -Path publish/PowerSupplyWidget.exe `
+            -DestinationPath "PowerSupplyWidget-$version-win-x64.zip"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: PowerSupplyWidget-*-win-x64.zip
+          generate_release_notes: true
+          body: |
+            Self-contained Windows x64 build: unzip and run `PowerSupplyWidget.exe`
+            (no .NET install needed). Talking to instruments needs a VISA runtime
+            (Keysight IO Libraries Suite or NI-VISA). Try it without hardware: `PowerSupplyWidget.exe --simulate`.

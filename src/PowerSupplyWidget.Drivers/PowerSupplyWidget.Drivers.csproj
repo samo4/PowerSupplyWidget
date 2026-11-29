@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PowerSupplyWidget.Drivers</RootNamespace>
+    <!-- Required by [LibraryImport] source-generated VISA interop -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PowerSupplyWidget.Core\PowerSupplyWidget.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PowerSupplyWidget.Tests" />
+  </ItemGroup>
+</Project>
