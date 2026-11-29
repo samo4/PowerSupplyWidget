@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # WPF needs Windows.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Check formatting (CSharpier)
+        run: |
+          dotnet tool restore
+          dotnet csharpier check .
+
+      - name: Build (warnings are errors in Release)
+        run: dotnet build PowerSupplyWidget.slnx -c Release
+
+      - name: Test
+        run: dotnet test PowerSupplyWidget.slnx -c Release --no-build
