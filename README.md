@@ -135,3 +135,11 @@ fuse trips), fuse mode, and protection reset. Not yet checked explicitly:
 - [ ] Output 2 status bits (CV2/CC2, OC2) decode correctly.
 - [ ] `OUTP` and `CURR:PROT:STAT` act on both outputs. The driver assumes this, which matches
       the original HP663xxCtrl app.
+
+## Acknowledgements
+
+Based on [HP663xxCtrl](https://github.com/pigrew/HP663xxCtrl) by Nathan Conrad (GPLv3), a
+full-featured control app for the HP/Agilent 66309/66311/66319/66321. The 663xx driver here was
+rewritten for this project, but its SCPI command set, status-register layout, model handling and
+measurement setup follow that work. HP663xxCtrl remains the "full control app" the widget
+can open from its menu.
