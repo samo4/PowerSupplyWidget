@@ -8,6 +8,7 @@
     <!-- WinForms only for NotifyIcon (tray); keep its namespace out of global usings -->
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <!-- WPF0001: Fluent ThemeMode is experimental. WFO0003: DPI mode is set in app.manifest, as WPF requires. -->
     <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
     <!-- Required by [LibraryImport] source-generated Win32 interop -->
