@@ -155,6 +155,7 @@
       </MenuItem>
       <Separator />
       <MenuItem Header="Open full control app…" Click="OnOpenFullApp" />
+      <MenuItem Header="Minimize" Click="OnMinimize" />
       <MenuItem Header="Hide this widget" Click="OnHide" />
       <Separator />
       <MenuItem Header="Exit Power Supply Widget" Click="OnExit" />
@@ -185,6 +186,7 @@
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
           <TextBlock
             Style="{StaticResource Caption}"
@@ -204,12 +206,26 @@
             Style="{StaticResource SubtleButton}"
             Click="OnMenuButton"
             ToolTip="More"
-            Margin="2,0,-6,0"
+            Margin="2,0,0,0"
           >
             <TextBlock
               Text="&#xE712;"
               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
               FontSize="14"
+            />
+          </Button>
+          <Button
+            Grid.Column="3"
+            Style="{StaticResource SubtleButton}"
+            Click="OnMinimize"
+            ToolTip="Minimize"
+            AutomationProperties.Name="Minimize"
+            Margin="0,0,-6,0"
+          >
+            <TextBlock
+              Text="&#xE921;"
+              FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+              FontSize="10"
             />
           </Button>
         </Grid>

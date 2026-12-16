@@ -67,10 +67,7 @@ public partial class WidgetWindow : Window
         base.OnSourceInitialized(e);
         var hwnd = new WindowInteropHelper(this).Handle;
 
-        // Tool window: no taskbar button, no Alt+Tab entry.
-        var ex = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle);
-        ex = (ex | NativeMethods.WsExToolWindow) & ~(nint)NativeMethods.WsExAppWindow;
-        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GwlExStyle, ex);
+        SetTaskbarPresence(false);
 
         var corner = NativeMethods.DwmwcpRound;
         _ = NativeMethods.DwmSetWindowAttribute(
@@ -80,6 +77,42 @@ public partial class WidgetWindow : Window
             sizeof(int)
         );
         UpdateStatusRail();
+    }
+
+    /// <summary>Minimizes to a taskbar button, which exists only until the widget is restored.</summary>
+    public void Minimize()
+    {
+        // Before minimizing, so the window has a taskbar button to go to.
+        SetTaskbarPresence(true);
+        WindowState = WindowState.Minimized;
+    }
+
+    /// <summary>Shows the widget, also when it was hidden or minimized.</summary>
+    public void ShowRestored()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        // Covers restoring from the taskbar, and minimizing by the shell rather than by us.
+        SetTaskbarPresence(WindowState == WindowState.Minimized);
+    }
+
+    /// <summary>
+    /// Off: a tool window, with no taskbar button and no Alt+Tab entry. On: a normal app window.
+    /// </summary>
+    private void SetTaskbarPresence(bool present)
+    {
+        ShowInTaskbar = present;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var ex = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle);
+        ex = present
+            ? (ex | NativeMethods.WsExAppWindow) & ~(nint)NativeMethods.WsExToolWindow
+            : (ex | NativeMethods.WsExToolWindow) & ~(nint)NativeMethods.WsExAppWindow;
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GwlExStyle, ex);
     }
 
     /// <summary>
@@ -155,6 +188,8 @@ public partial class WidgetWindow : Window
     }
 
     private void OnOpenFullApp(object sender, RoutedEventArgs e) => _host.OpenFullApp();
+
+    private void OnMinimize(object sender, RoutedEventArgs e) => Minimize();
 
     private void OnHide(object sender, RoutedEventArgs e) => _host.SetWidgetVisible(this, false);
 

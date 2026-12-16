@@ -292,7 +292,7 @@ public partial class App : Application, IWidgetHost
         if (visible)
         {
             _settings.HiddenWidgets.Remove(key);
-            widget.Show();
+            widget.ShowRestored();
             if (_autoPlaced.Contains(widget))
                 ArrangeAutoPlaced();
         }
@@ -323,7 +323,7 @@ public partial class App : Application, IWidgetHost
         var occupied = _widgets
             .Except(_autoPlaced)
             .Where(x => x.IsVisible)
-            .Select(x => new Rect(x.Left, x.Top, x.ActualWidth, x.ActualHeight))
+            .Select(x => x.RestoreBounds) // a minimized widget keeps its spot
             .ToList();
 
         var next = 0;
@@ -372,21 +372,21 @@ public partial class App : Application, IWidgetHost
 
     /// <summary>
     /// Tray left-click: temporarily hides all widgets, or brings back the ones ticked in the
-    /// tray menu. Does not change the remembered per-channel choices.
+    /// tray menu, restoring minimized ones. Does not change the remembered per-channel choices.
     /// </summary>
     private void ToggleWidgets()
     {
         var chosen = _widgets
             .Where(w => !_settings.HiddenWidgets.Contains(w.ViewModel.Key))
             .ToList();
-        if (chosen.Any(w => w.IsVisible))
+        if (chosen.Any(w => w.IsVisible && w.WindowState != WindowState.Minimized))
         {
             foreach (var widget in _widgets)
                 widget.Hide();
             return;
         }
         foreach (var widget in chosen)
-            widget.Show();
+            widget.ShowRestored();
         ArrangeAutoPlaced();
     }
 

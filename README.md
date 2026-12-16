@@ -23,7 +23,8 @@ to try it without hardware.
 - **Per-channel floating widgets.** They are borderless, always on top, and kept out of the
   taskbar and Alt+Tab. Drag a widget by any empty area. It snaps to screen edges and remembers
   its position. Widgets without a saved position stack in the bottom-right corner and avoid
-  the ones you have placed. Errors appear in a fixed status line, so a widget never changes
+  the ones you have placed. The minimize button sends a widget to the taskbar; its taskbar
+  button disappears again when you restore it. Errors appear in a fixed status line, so a widget never changes
   height and stacked widgets can't overlap.
 - **State at a glance.** A status rail down the widget's left edge shows the output state: none
   when off, green when on, red when protection has tripped. It stays visible while a
@@ -65,7 +66,7 @@ to try it without hardware.
   untick to show or hide its widget. The menu stays open, so you can change several at once.
   Choices are remembered for the next start, and "Hide this widget" or Alt+F4 on a widget
   unticks it too. Left-click (or "Show / hide widgets") temporarily hides everything, or brings
-  back the ticked ones. A green dot on the icon means at least one output is on. The menu also
+  back the ticked ones, including minimized ones. A green dot on the icon means at least one output is on. The menu also
   has rescan, the full app, settings and exit.
 - **Hand-off to the full app.** Opening it pauses polling and returns the instrument to local
   control. Polling resumes when the full app closes.
