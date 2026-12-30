@@ -39,6 +39,32 @@ public sealed class OvpPolicy(double margin = 1.0)
         IEnumerable<(ChannelInfo Channel, ChannelState? State)> channels
     ) => Review(channels.Select(c => (c.Channel, c.State, c.State?.VoltageSetpoint ?? double.NaN)));
 
+    /// <summary>
+    /// Checks setting the OVP level itself on behalf of someone other than the user: any increase
+    /// needs confirmation, also from an unknown level. Lowering it does not.
+    /// </summary>
+    public static OvpReview ReviewOvpChange(
+        ChannelInfo channel,
+        ChannelState? state,
+        double requested
+    )
+    {
+        var current = state?.OvpLevel ?? double.NaN;
+        return requested <= current
+            ? OvpReview.None
+            : new OvpReview(
+                [
+                    new OvpReview.Raise(
+                        channel.Index,
+                        state?.VoltageSetpoint ?? double.NaN,
+                        current,
+                        requested
+                    ),
+                ],
+                null
+            );
+    }
+
     private OvpReview Review(
         IEnumerable<(ChannelInfo Channel, ChannelState? State, double Volts)> items
     )

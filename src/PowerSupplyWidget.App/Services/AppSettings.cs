@@ -11,13 +11,23 @@ public sealed class AppSettings
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    public static string Folder { get; } =
+    /// <summary>Set by <see cref="UseSimulationFolder"/> before anything is loaded.</summary>
+    public static string Folder { get; private set; } =
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "PowerSupplyWidget"
         );
 
-    public static string FilePath { get; } = Path.Combine(Folder, "settings.json");
+    public static string FilePath => Path.Combine(Folder, "settings.json");
+
+    /// <summary>Keeps a simulated instance from overwriting the settings of the real one.</summary>
+    public static void UseSimulationFolder() => Folder = Path.Combine(Folder, "simulation");
+
+    /// <summary>
+    /// Lets local agents control the supplies (see README). Raising OVP always needs the user's
+    /// confirmation in the widget, whatever this says.
+    /// </summary>
+    public bool AgentAccess { get; set; } = true;
 
     /// <summary>
     /// On connect, switch supplies to fuse mode (over-current protection) instead of

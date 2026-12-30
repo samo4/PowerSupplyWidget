@@ -48,6 +48,12 @@ public sealed class SupplyViewModel : IDisposable
     /// <summary>Choices for the "Soft start" menu (shared by all of this supply's widgets).</summary>
     public IReadOnlyList<RampOption> RampOptions { get; }
 
+    /// <summary>
+    /// Held by agent commands while they read the state, check it and act on it, so commands
+    /// sent in parallel can't act on each other's outdated state.
+    /// </summary>
+    internal SemaphoreSlim AgentGate { get; } = new(1, 1);
+
     private void SelectRamp(RampOption option)
     {
         foreach (var o in RampOptions)
@@ -124,6 +130,8 @@ public sealed class SupplyViewModel : IDisposable
     public void Dispose()
     {
         Controller.Updated -= OnUpdated;
+        foreach (var channel in Channels)
+            channel.CancelConfirmCommand.Execute(null); // answers an agent that is waiting
         Controller.Dispose();
     }
 }

@@ -79,6 +79,19 @@ public sealed class PowerSupplyController : IDisposable
 
     public Task ResumeAsync() => InvokeAsync(_ => _paused = false);
 
+    /// <summary>
+    /// Polls now, so <see cref="Last"/> reflects every command queued before this call. Fails if
+    /// the supply can't be read or is paused.
+    /// </summary>
+    public Task RefreshAsync() =>
+        InvokeAsync(_ =>
+        {
+            if (_paused)
+                throw new InstrumentException("Paused while the full control app is open");
+            if (!Poll())
+                throw new InstrumentException(_last?.Message ?? "No communication");
+        });
+
     private void Run()
     {
         var token = _cts.Token;

@@ -21,8 +21,10 @@ public sealed partial class ChannelViewModel : ObservableObject
     private readonly Queue<double> _voltageHistory = new();
     private readonly int _historyCapacity;
     private Func<Task>? _pendingAction;
+    private Action? _pendingDeclined;
     private ChannelState? _state;
     private readonly DispatcherTimer _errorTimeout = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly DispatcherTimer _confirmArming = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public ChannelViewModel(SupplyViewModel supply, ChannelInfo info, int historyCapacity)
     {
@@ -44,6 +46,11 @@ public sealed partial class ChannelViewModel : ObservableObject
         {
             _errorTimeout.Stop();
             ErrorMessage = null;
+        };
+        _confirmArming.Tick += (_, _) =>
+        {
+            _confirmArming.Stop();
+            IsConfirmArmed = true;
         };
     }
 
@@ -135,6 +142,13 @@ public sealed partial class ChannelViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsConfirming { get; private set; }
+
+    /// <summary>The open confirmation was asked for by an agent, not by a click here.</summary>
+    public bool IsAgentConfirmation { get; private set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmCommand))]
+    public partial bool IsConfirmArmed { get; private set; }
 
     [ObservableProperty]
     public partial string ConfirmTitle { get; private set; } = string.Empty;
@@ -234,9 +248,9 @@ public sealed partial class ChannelViewModel : ObservableObject
     [RelayCommand]
     private Task ApplyVoltage(double volts)
     {
-        if (volts < 0 || volts > Info.MaxVoltage)
+        if (VoltageProblem(volts) is { } problem)
         {
-            ShowError($"Range is 0–{Info.MaxVoltage:0.###} V");
+            ShowError(problem);
             return Task.CompletedTask;
         }
 
@@ -244,10 +258,28 @@ public sealed partial class ChannelViewModel : ObservableObject
         return Guarded(
             review,
             SetVoltageSoftly(volts),
-            $"Setting {EngineeringValue.FormatVoltage(volts)} V"
-                + (IsOutputOn ? " (output is ON)" : string.Empty),
+            DescribeSetVoltage(volts),
             "Raise OVP & set"
         );
+    }
+
+    private string DescribeSetVoltage(double volts) =>
+        $"Setting {EngineeringValue.FormatVoltage(volts)} V"
+        + (IsOutputOn ? " (output is ON)" : string.Empty);
+
+    private string? VoltageProblem(double volts) =>
+        volts >= 0 && volts <= Info.MaxVoltage ? null : $"Range is 0–{Info.MaxVoltage:0.###} V";
+
+    private string? CurrentProblem(double amps) =>
+        amps >= 0 && amps <= Info.MaxCurrent ? null : $"Range is 0–{Info.MaxCurrent:0.###} A";
+
+    private string? OvpProblem(double volts)
+    {
+        if (!(volts > 0 && volts <= Info.MaxOvp))
+            return $"OVP range is 0–{Info.MaxOvp:0.##} V";
+        return double.IsFinite(VoltageSetpoint) && volts <= VoltageSetpoint
+            ? $"OVP must be above the setpoint ({EngineeringValue.FormatVoltage(VoltageSetpoint)} V)"
+            : null;
     }
 
     /// <summary>
@@ -269,27 +301,33 @@ public sealed partial class ChannelViewModel : ObservableObject
         if (!review.NeedsConfirmation)
             return Run(action);
 
-        var raises = review.Raises;
-        var details = string.Join(
-            "\n",
-            raises.Select(r =>
-                $"{ChannelName(r.Channel)}: OVP {r.CurrentOvp:0.00} V → {r.RaiseTo:0.00} V"
-            )
-        );
         AskConfirmation(
             "Over-voltage protection",
-            $"{what} would trip OVP.\n\n{details}",
+            $"{what} would trip OVP.\n\n{DescribeRaises(review)}",
             confirmButton,
-            () =>
-                Run(s =>
-                {
-                    foreach (var r in raises)
-                        s.SetOverVoltageProtection(r.Channel, r.RaiseTo);
-                    action(s);
-                })
+            () => Run(RaiseOvpThen(review, action))
         );
         return Task.CompletedTask;
     }
+
+    private static Action<IPowerSupply> RaiseOvpThen(
+        OvpReview review,
+        Action<IPowerSupply> action
+    ) =>
+        s =>
+        {
+            foreach (var r in review.Raises)
+                s.SetOverVoltageProtection(r.Channel, r.RaiseTo);
+            action(s);
+        };
+
+    private string DescribeRaises(OvpReview review) =>
+        string.Join(
+            "\n",
+            review.Raises.Select(r =>
+                $"{ChannelName(r.Channel)}: OVP {r.CurrentOvp:0.00} V → {r.RaiseTo:0.00} V"
+            )
+        );
 
     private string ChannelName(int index) =>
         _supply.Supply.Channels.FirstOrDefault(c => c.Index == index)?.Name ?? $"Out {index}";
@@ -297,9 +335,9 @@ public sealed partial class ChannelViewModel : ObservableObject
     [RelayCommand]
     private Task ApplyCurrent(double amps)
     {
-        if (amps < 0 || amps > Info.MaxCurrent)
+        if (CurrentProblem(amps) is { } problem)
         {
-            ShowError($"Range is 0–{Info.MaxCurrent:0.###} A");
+            ShowError(problem);
             return Task.CompletedTask;
         }
         return Run(s => s.SetCurrent(Info.Index, amps));
@@ -326,16 +364,9 @@ public sealed partial class ChannelViewModel : ObservableObject
     [RelayCommand]
     private Task ApplyOvp(double volts)
     {
-        if (volts <= 0 || volts > Info.MaxOvp)
+        if (OvpProblem(volts) is { } problem)
         {
-            ShowError($"OVP range is 0–{Info.MaxOvp:0.##} V");
-            return Task.CompletedTask;
-        }
-        if (double.IsFinite(VoltageSetpoint) && volts <= VoltageSetpoint)
-        {
-            ShowError(
-                $"OVP must be above the setpoint ({EngineeringValue.FormatVoltage(VoltageSetpoint)} V)"
-            );
+            ShowError(problem);
             return Task.CompletedTask;
         }
         ClearError();
@@ -363,10 +394,11 @@ public sealed partial class ChannelViewModel : ObservableObject
         return s => SoftStart.SetVoltage(s, Info.Index, from, volts, outputOn, ramp);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsConfirmArmed))]
     private async Task Confirm()
     {
         var action = _pendingAction;
+        _pendingDeclined = null;
         CancelConfirm();
         if (action is not null)
             await action();
@@ -375,13 +407,33 @@ public sealed partial class ChannelViewModel : ObservableObject
     [RelayCommand]
     private void CancelConfirm()
     {
+        var declined = _pendingDeclined;
         _pendingAction = null;
+        _pendingDeclined = null;
+        _confirmArming.Stop();
         IsConfirming = false;
+        declined?.Invoke();
     }
 
-    private void AskConfirmation(string title, string message, string button, Func<Task> action)
+    /// <param name="agentDeclined">
+    /// Set when an agent asks: called if the confirmation closes without being accepted.
+    /// </param>
+    private void AskConfirmation(
+        string title,
+        string message,
+        string button,
+        Func<Task> action,
+        Action? agentDeclined = null
+    )
     {
+        CancelConfirm(); // one at a time; an agent waiting on the old one gets its answer
         _pendingAction = action;
+        _pendingDeclined = agentDeclined;
+        IsAgentConfirmation = agentDeclined is not null;
+        // An agent's question can appear under the mouse just as the user clicks something else.
+        IsConfirmArmed = !IsAgentConfirmation;
+        if (IsAgentConfirmation)
+            _confirmArming.Start();
         ConfirmTitle = title;
         ConfirmMessage = message;
         ConfirmButtonText = button;

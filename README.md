@@ -23,8 +23,8 @@ to try it without hardware.
 - **Per-channel floating widgets.** They are borderless, always on top, and kept out of the
   taskbar and Alt+Tab. Drag a widget by any empty area. It snaps to screen edges and remembers
   its position. Widgets without a saved position stack in the bottom-right corner and avoid
-  the ones you have placed. The minimize button sends a widget to the taskbar; its taskbar
-  button disappears again when you restore it. Errors appear in a fixed status line, so a widget never changes
+  the ones you have placed. The minimize button sends a widget to the tray icon, never to the
+  taskbar; left-click the icon to bring it back. Errors appear in a fixed status line, so a widget never changes
   height and stacked widgets can't overlap.
 - **State at a glance.** A status rail down the widget's left edge shows the output state: none
   when off, green when on, red when protection has tripped. It stays visible while a
@@ -65,11 +65,86 @@ to try it without hardware.
 - **Tray icon.** The right-click menu lists every discovered channel with a check mark: tick or
   untick to show or hide its widget. The menu stays open, so you can change several at once.
   Choices are remembered for the next start, and "Hide this widget" or Alt+F4 on a widget
-  unticks it too. Left-click (or "Show / hide widgets") temporarily hides everything, or brings
-  back the ticked ones, including minimized ones. A green dot on the icon means at least one output is on. The menu also
+  unticks it too. Left-click (or "Show / hide widgets") brings back minimized widgets, or, when
+  none are missing, temporarily hides everything. A minimized widget shows as unticked, but is
+  back at the next start. A green dot on the icon means at least one output is on. The menu also
   has rescan, the full app, settings and exit.
 - **Hand-off to the full app.** Opening it pauses polling and returns the instrument to local
   control. Polling resumes when the full app closes.
+
+## Closing and restarting with the output on
+
+Exiting and starting the widget leave the outputs as they are:
+
+- **On exit** the widget only returns the front panel to local control. Voltage, current, OVP and the
+  output switch are not touched, so the output stays on without the widget. If the widget is
+  killed instead, it sends nothing at all. The supply's own OVP and fuse keep working either way.
+- **On start** (and on *Rescan*) it clears the bus interface and the error queue, configures how
+  readings are sampled, and reads the settings back. It never sends a reset, a setpoint or an
+  output command.
+- **One setting can change on start:** a supply in constant-current mode is switched to fuse mode,
+  unless an output is limiting at that moment. That doesn't change the output voltage, but a later
+  current peak then trips the output off instead of being limited. Set `DefaultFuseMode` to
+  `false` to prevent it.
+- **Don't exit during a soft-start ramp.** A ramp that needs more than about 3 s to finish can
+  be cut off, which leaves the output at an intermediate, lower voltage.
+
+This follows from the commands the driver sends; it has not been checked with an oscilloscope.
+
+## Local agents (MCP)
+
+Local LLM agents can control the supplies through the running widget. `PowerSupplyWidget.exe --mcp`
+is an [MCP](https://modelcontextprotocol.io) server on stdin/stdout, which the agent starts itself:
+
+```powershell
+claude mcp add power-supply -- C:\Tools\PowerSupplyWidget.exe --mcp
+codex mcp add power-supply -- C:\Tools\PowerSupplyWidget.exe --mcp
+```
+
+Other clients take the same command and argument in their MCP configuration. Add `--simulate` to talk
+to a widget started with `--simulate`; the simulator runs next to the real widget, with its own
+settings. The widget must be running. An agent keeps the exe open, so don't point it at a build
+output folder you want to rebuild into.
+
+| Tool | Arguments besides `channel` | |
+| --- | --- | --- |
+| `get_state` | none, and no `channel` | All supplies: channel ids, limits, setpoints, measurements, OVP, trips |
+| `set_voltage` | `volts` | Same range check and soft start as the widget |
+| `set_current` | `amps` | Current limit, or trip level in fuse mode |
+| `set_output` | `on` | Soft start when switching on; a tripped output needs `clear_protection` first |
+| `set_ovp` | `volts` | Lowers at once; raises only with your confirmation |
+| `set_limit_mode` | `mode`: `fuse` or `constant_current` | |
+| `clear_protection` | – | Switches the output off and clears the trip |
+| `set_soft_start` | `step_volts`: 0, 0.1, 0.25, 0.5 or 1 | For the whole supply; 0 = no ramp |
+| `set_widget_visible` | `visible` | Remembered, like the tick in the tray menu |
+| `rescan` | none, and no `channel` | Reconnects; outputs keep their state |
+
+`channel` is an id from `get_state`, such as `66309D:MY43000000:1`. Each call answers with the
+supply's state read back afterwards.
+
+- **Raising OVP always needs a click in the widget**, whether an agent asks for it directly or
+  through a voltage or output change. The widget comes up, showing the old and new levels, and
+  the agent's call waits. Decline, or don't answer within 45 s, and nothing changes. The confirm button
+  is disabled for the first second, so a click meant for something else can't accept it. If the
+  supply's state changed so that a different OVP level would be needed, the agent has to ask again.
+- Meanwhile other calls still work, so an agent can always switch the output off.
+- Agents can't open the full control app, edit the settings or exit the widget.
+- The bridge reaches the widget over a named pipe that only your Windows account can open; there is
+  no network port. Agent commands are written to the log. Set `AgentAccess` to `false`
+  and rescan to switch it off.
+- This guards the agent interface, not the computer: an agent that may run any program could
+  still click in the widget or talk to the instrument over VISA directly.
+
+Tested with Claude Code on the simulator; Codex and real instruments are not tested yet.
+
+Scripts can skip MCP and use the pipe `\\.\pipe\PowerSupplyWidget.Agent` (simulator:
+`PowerSupplyWidget.Agent.Simulation`). Each connection carries one call, as one line of UTF-8 JSON
+each way; closing it early cancels the call. The same OVP confirmation applies.
+
+```text
+→ {"tool":"set_voltage","arguments":{"channel":"66309D:MY43000000:1","volts":3.3}}
+← {"ok":true,"result":{…}}   or   {"ok":false,"error":"…"}
+```
 
 ## Build & run
 
@@ -94,7 +169,7 @@ git push origin v0.1.0     # builds the single-file exe and attaches it to a Git
 ## Settings
 
 Settings live in `%LOCALAPPDATA%\PowerSupplyWidget\settings.json` (tray → *Edit settings…*,
-then *Rescan*). A log file sits next to it.
+then *Rescan*). A log file sits next to it. With `--simulate`, both are in the `simulation` subfolder.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -104,6 +179,7 @@ then *Rescan*). A log file sits next to it.
 | `RampStepBySupply` | – | Per-supply ramp step chosen in the widget menu |
 | `RampDwellMs` | `5` | Pause between ramp steps |
 | `DefaultFuseMode` | `true` | Switch supplies to fuse mode on connect |
+| `AgentAccess` | `true` | Let local agents control the supplies |
 | `HiddenWidgets` | `[]` | Channels unticked in the tray menu |
 | `PollIntervalMs` | `250` | Pause between polls |
 | `PowerLineHz` | `50` | Mains frequency; readings integrate over one mains cycle |
@@ -114,6 +190,7 @@ then *Rescan*). A log file sits next to it.
 ```text
 PowerSupplyWidget.Core      IPowerSupply, IScpiTransport, controller thread, safety policy (no UI, no VISA)
 PowerSupplyWidget.Drivers   VISA transport (P/Invoke visa64.dll), Keysight 663xx driver, simulator
+PowerSupplyWidget.Agents    MCP server for agents, and the named pipe to the running widget
 PowerSupplyWidget.App       WPF (Fluent theme) widgets, tray icon, settings
 tests/                      xUnit; drivers tested against a scripted fake SCPI transport
 ```
@@ -133,6 +210,7 @@ Tested on a 66309D (firmware A.02.04) over an Agilent GPIB adapter, with a capac
 OVP programming and readback, `VOLT:PROT? MAX` (22 V), soft start (no overshoot, no OVP or
 fuse trips), fuse mode, and protection reset. Not yet checked explicitly:
 
+- [ ] Agent commands, and the output during a widget restart (oscilloscope).
 - [ ] Output 2 status bits (CV2/CC2, OC2) decode correctly.
 - [ ] `OUTP` and `CURR:PROT:STAT` act on both outputs. The driver assumes this, which matches
       the original HP663xxCtrl app.

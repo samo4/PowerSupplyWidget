@@ -22,6 +22,9 @@ public interface IWidgetHost
 
     /// <summary>Shows or hides a widget and remembers the choice for the next start.</summary>
     void SetWidgetVisible(WidgetWindow widget, bool visible);
+
+    /// <summary>Brings up a widget in which an agent waits for the user's confirmation.</summary>
+    void ShowAgentRequest(WidgetWindow widget);
 }
 
 public partial class WidgetWindow : Window
@@ -41,8 +44,16 @@ public partial class WidgetWindow : Window
             // Put focus on Cancel: Enter then can't confirm by accident, Esc still cancels.
             if (e.PropertyName == nameof(ChannelViewModel.IsConfirming) && viewModel.IsConfirming)
             {
-                Activate();
-                Dispatcher.BeginInvoke(() => CancelConfirmButton.Focus());
+                if (viewModel.IsAgentConfirmation)
+                {
+                    // Make it visible, but don't take the keyboard from whatever the user is doing.
+                    _host.ShowAgentRequest(this);
+                }
+                else
+                {
+                    Activate();
+                    Dispatcher.BeginInvoke(() => CancelConfirmButton.Focus());
+                }
             }
             if (e.PropertyName == nameof(ChannelViewModel.IsEditingOvp) && viewModel.IsEditingOvp)
             {
@@ -67,7 +78,10 @@ public partial class WidgetWindow : Window
         base.OnSourceInitialized(e);
         var hwnd = new WindowInteropHelper(this).Handle;
 
-        SetTaskbarPresence(false);
+        // A tool window: no taskbar button and no Alt+Tab entry. The tray icon stands for the app.
+        var ex = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle);
+        ex = (ex | NativeMethods.WsExToolWindow) & ~(nint)NativeMethods.WsExAppWindow;
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GwlExStyle, ex);
 
         var corner = NativeMethods.DwmwcpRound;
         _ = NativeMethods.DwmSetWindowAttribute(
@@ -79,13 +93,10 @@ public partial class WidgetWindow : Window
         UpdateStatusRail();
     }
 
-    /// <summary>Minimizes to a taskbar button, which exists only until the widget is restored.</summary>
-    public void Minimize()
-    {
-        // Before minimizing, so the window has a taskbar button to go to.
-        SetTaskbarPresence(true);
-        WindowState = WindowState.Minimized;
-    }
+    /// <summary>
+    /// Minimizes to the tray icon. Unlike hiding it from the menu, this is not remembered.
+    /// </summary>
+    public void Minimize() => Hide();
 
     /// <summary>Shows the widget, also when it was hidden or minimized.</summary>
     public void ShowRestored()
@@ -97,22 +108,13 @@ public partial class WidgetWindow : Window
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
-        // Covers restoring from the taskbar, and minimizing by the shell rather than by us.
-        SetTaskbarPresence(WindowState == WindowState.Minimized);
-    }
-
-    /// <summary>
-    /// Off: a tool window, with no taskbar button and no Alt+Tab entry. On: a normal app window.
-    /// </summary>
-    private void SetTaskbarPresence(bool present)
-    {
-        ShowInTaskbar = present;
-        var hwnd = new WindowInteropHelper(this).Handle;
-        var ex = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle);
-        ex = present
-            ? (ex | NativeMethods.WsExAppWindow) & ~(nint)NativeMethods.WsExToolWindow
-            : (ex | NativeMethods.WsExToolWindow) & ~(nint)NativeMethods.WsExAppWindow;
-        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GwlExStyle, ex);
+        // Minimized by the shell: without a taskbar button, Windows would leave a title bar stub
+        // in the bottom-left corner of the desktop.
+        if (WindowState == WindowState.Minimized)
+        {
+            Minimize();
+            WindowState = WindowState.Normal;
+        }
     }
 
     /// <summary>

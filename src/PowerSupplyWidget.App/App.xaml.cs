@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using PowerSupplyWidget.Agents;
 using PowerSupplyWidget.App.Services;
 using PowerSupplyWidget.App.ViewModels;
 using PowerSupplyWidget.App.Views;
@@ -20,7 +21,7 @@ namespace PowerSupplyWidget.App;
     "CA1001",
     Justification = "Lives for the whole process; resources are released in Quit()."
 )]
-public partial class App : Application, IWidgetHost
+public partial class App : Application, IWidgetHost, IAgentHost
 {
     private const double WidgetGap = 8;
 
@@ -33,6 +34,9 @@ public partial class App : Application, IWidgetHost
     private VisaBus? _bus;
     private int _simulatedSupplies;
     private bool _fullAppRunning;
+    private Task _scan = Task.CompletedTask;
+    private IReadOnlyList<string> _scanProblems = [];
+    private readonly CancellationTokenSource _agentPipe = new();
     private DateTime _lastErrorNotification = DateTime.MinValue;
 
     public bool IsExiting { get; private set; }
@@ -41,9 +45,15 @@ public partial class App : Application, IWidgetHost
     {
         base.OnStartup(e);
 
+        // A simulated instance touches no instruments, so it may run next to the real one.
+        _simulatedSupplies = Program.ParseSimulateArg(e.Args);
+        var isSimulation = _simulatedSupplies > 0;
+        if (isSimulation)
+            AppSettings.UseSimulationFolder();
+
         _singleInstance = new Mutex(
             true,
-            @"Local\PowerSupplyWidget.SingleInstance",
+            @"Local\PowerSupplyWidget.SingleInstance" + (isSimulation ? ".Simulation" : ""),
             out var isFirst
         );
         if (!isFirst)
@@ -75,28 +85,55 @@ public partial class App : Application, IWidgetHost
             $"Started {DateTime.Now:O} (version {version}, build {build:yyyy-MM-dd HH:mm:ss})"
         );
         DispatcherUnhandledException += OnUnhandledException;
-        _simulatedSupplies = ParseSimulateArg(e.Args);
         _settings = AppSettings.Load();
         _settings.Save(); // materialize defaults so the file is discoverable and editable
 
         _tray = new TrayIcon(BuildTrayMenu());
         _tray.LeftClick += (_, _) => ToggleWidgets();
         _ = ScanAsync();
+
+        var agents = new AgentCommands(this);
+        _ = AgentPipe.ServeAsync(
+            AgentPipe.Name(isSimulation),
+            (tool, arguments, cancellation) =>
+                Dispatcher
+                    .InvokeAsync(() => agents.RunAsync(tool, arguments, cancellation))
+                    .Task.Unwrap(),
+            _agentPipe.Token
+        );
     }
 
-    private static int ParseSimulateArg(string[] args)
+    bool IAgentHost.AgentAccess => _settings.AgentAccess;
+
+    IReadOnlyList<SupplyViewModel> IAgentHost.Supplies => _supplies;
+
+    IReadOnlyList<string> IAgentHost.ScanProblems => _scanProblems;
+
+    Task IAgentHost.ScanCompleted => _scan;
+
+    Task IAgentHost.RescanAsync() => ScanAsync();
+
+    bool IAgentHost.IsWidgetVisible(ChannelViewModel channel) =>
+        _widgets.Any(w => w.ViewModel == channel && w.IsVisible);
+
+    void IAgentHost.SetWidgetVisible(ChannelViewModel channel, bool visible)
     {
-        foreach (var arg in args)
+        if (_widgets.Find(w => w.ViewModel == channel) is { } widget)
+            SetWidgetVisible(widget, visible);
+    }
+
+    public void ShowAgentRequest(WidgetWindow widget)
+    {
+        if (!widget.IsVisible)
         {
-            if (arg.Equals("--simulate", StringComparison.OrdinalIgnoreCase))
-                return 1;
-            if (
-                arg.StartsWith("--simulate=", StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(arg["--simulate=".Length..], out var n)
-            )
-                return Math.Clamp(n, 0, 8);
+            widget.ShowRestored();
+            if (_autoPlaced.Contains(widget))
+                ArrangeAutoPlaced();
         }
-        return 0;
+        _tray?.ShowNotification(
+            "An agent asks to raise OVP",
+            $"{widget.ViewModel.Title}: confirm or cancel in the widget."
+        );
     }
 
     private ContextMenu BuildTrayMenu()
@@ -120,7 +157,10 @@ public partial class App : Application, IWidgetHost
         return menu;
     }
 
-    private async Task ScanAsync()
+    /// <summary>Joins a scan already in progress: two at once would add every supply twice.</summary>
+    private Task ScanAsync() => _scan.IsCompleted ? _scan = RunScanAsync() : _scan;
+
+    private async Task RunScanAsync()
     {
         CloseAllWidgets();
         _tray?.SetToolTip("Power Supply Widget — scanning…");
@@ -128,6 +168,8 @@ public partial class App : Application, IWidgetHost
         var settings = _settings;
         var simulated = _simulatedSupplies;
         var (supplies, problems) = await Task.Run(() => Discover(settings, simulated));
+
+        _scanProblems = problems;
 
         var policy = new OvpPolicy(settings.OvpMargin);
         var ramp = new RampSettings(
@@ -272,7 +314,7 @@ public partial class App : Application, IWidgetHost
             {
                 Header = widget.ViewModel.Title,
                 IsCheckable = true,
-                IsChecked = !_settings.HiddenWidgets.Contains(widget.ViewModel.Key),
+                IsChecked = widget.IsVisible, // so ticking brings a minimized one back
                 StaysOpenOnClick = true, // tick several in one go
                 ToolTip = widget.ViewModel.ToolTip,
                 Tag = ChannelItemTag,
@@ -322,8 +364,9 @@ public partial class App : Application, IWidgetHost
         var rows = Math.Max(1, (int)((area.Height - WidgetGap) / h));
         var occupied = _widgets
             .Except(_autoPlaced)
-            .Where(x => x.IsVisible)
-            .Select(x => x.RestoreBounds) // a minimized widget keeps its spot
+            // A minimized widget keeps its spot; one hidden from the menu doesn't.
+            .Where(x => x.IsVisible || !_settings.HiddenWidgets.Contains(x.ViewModel.Key))
+            .Select(x => x.RestoreBounds)
             .ToList();
 
         var next = 0;
@@ -371,15 +414,15 @@ public partial class App : Application, IWidgetHost
     }
 
     /// <summary>
-    /// Tray left-click: temporarily hides all widgets, or brings back the ones ticked in the
-    /// tray menu, restoring minimized ones. Does not change the remembered per-channel choices.
+    /// Tray left-click: brings back minimized widgets, or, when none are missing, temporarily
+    /// hides them all. Does not change the remembered per-channel choices.
     /// </summary>
     private void ToggleWidgets()
     {
         var chosen = _widgets
             .Where(w => !_settings.HiddenWidgets.Contains(w.ViewModel.Key))
             .ToList();
-        if (chosen.Any(w => w.IsVisible && w.WindowState != WindowState.Minimized))
+        if (chosen.All(w => w.IsVisible))
         {
             foreach (var widget in _widgets)
                 widget.Hide();
@@ -474,6 +517,7 @@ public partial class App : Application, IWidgetHost
     public void Quit()
     {
         IsExiting = true;
+        _agentPipe.Cancel();
         CloseAllWidgets();
         _tray?.Dispose();
         _tray = null;

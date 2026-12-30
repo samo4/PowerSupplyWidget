@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\PowerSupplyWidget.Agents\PowerSupplyWidget.Agents.csproj" />
     <ProjectReference Include="..\..\src\PowerSupplyWidget.Core\PowerSupplyWidget.Core.csproj" />
     <ProjectReference Include="..\..\src\PowerSupplyWidget.Drivers\PowerSupplyWidget.Drivers.csproj" />
   </ItemGroup>
